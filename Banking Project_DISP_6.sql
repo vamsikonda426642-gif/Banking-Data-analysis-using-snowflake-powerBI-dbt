@@ -1,0 +1,113 @@
+
+USE database BANKING;
+USE SCHEMA STAGING_LAYER;
+
+select *from STAGING_LAYER.disp
+
+Create or replace table STAGING_LAYER.disp 
+(
+     disp_id text,
+     client_id text,
+     account_id text,
+     type varchar,
+     _stg_file_name text,
+    _stg_file_load_ts timestamp,
+    _stg_file_md5 text,
+    _copy_data_ts timestamp default current_timestamp
+)
+Comment =' This is the DISP table';
+
+
+CREATE or replace STREAM DISP_SCH_STM
+ON TABLE 
+STAGING_LAYER.disp;
+
+
+COPY INTO STAGING_LAYER.DISP
+(
+    DISP_ID,
+    CLIENT_ID,
+    ACCOUNT_ID,
+    TYPE,
+    _STG_FILE_NAME,
+    _STG_FILE_LOAD_TS,
+    _STG_FILE_MD5,
+    _COPY_DATA_TS
+)
+FROM
+(
+    SELECT
+        t.$1::TEXT AS DISP_ID,
+        t.$2::TEXT AS CLIENT_ID,
+        t.$3::TEXT AS ACCOUNT_ID,
+        t.$4::TEXT AS TYPE,
+        METADATA$FILENAME AS _STG_FILE_NAME,
+        METADATA$FILE_LAST_MODIFIED AS _STG_FILE_LOAD_TS,
+        METADATA$FILE_CONTENT_KEY AS _STG_FILE_MD5,
+        CURRENT_TIMESTAMP AS _COPY_DATA_TS
+    FROM @STAGE_CSV
+    (
+        FILE_FORMAT => 'CSV1',
+        PATTERN => '.*disp 1\.csv'
+    ) AS t
+);
+
+
+CREATE OR REPLACE TABLE consumpation_SCH.DIM_DISP (
+    DISP_DIM_KEY NUMBER AUTOINCREMENT,
+    DISP_ID NUMBER,
+    CLIENT_ID NUMBER,
+    ACCOUNT_ID NUMBER,
+    TYPE VARCHAR,
+    _STG_FILE_NAME VARCHAR,
+    _STG_FILE_LOAD_TS TIMESTAMP,
+    _STG_FILE_MD5 VARCHAR,
+    _COPY_DATA_TS TIMESTAMP
+);
+
+MERGE INTO CONSUMPATION_SCH.DIM_DISP AS TARGET
+USING 
+(
+    SELECT *
+    FROM DISP_SCH_STM
+    WHERE METADATA$ACTION = 'INSERT'
+) AS SOURCE
+
+ON TARGET.DISP_ID = TRY_TO_NUMBER(SOURCE.DISP_ID)
+
+WHEN MATCHED THEN
+    UPDATE SET
+        TARGET.CLIENT_ID        = TRY_TO_NUMBER(SOURCE.CLIENT_ID),
+        TARGET.ACCOUNT_ID       = TRY_TO_NUMBER(SOURCE.ACCOUNT_ID),
+        TARGET.TYPE             = SOURCE.TYPE,
+        TARGET._STG_FILE_NAME   = SOURCE._STG_FILE_NAME,
+        TARGET._STG_FILE_LOAD_TS = SOURCE._STG_FILE_LOAD_TS,
+        TARGET._STG_FILE_MD5    = SOURCE._STG_FILE_MD5,
+        TARGET._COPY_DATA_TS    = SOURCE._COPY_DATA_TS
+
+WHEN NOT MATCHED THEN
+    INSERT
+    (
+        DISP_ID,
+        CLIENT_ID,
+        ACCOUNT_ID,
+        TYPE,
+        _STG_FILE_NAME,
+        _STG_FILE_LOAD_TS,
+        _STG_FILE_MD5,
+        _COPY_DATA_TS
+    )
+    VALUES
+    (
+        TRY_TO_NUMBER(SOURCE.DISP_ID),
+        TRY_TO_NUMBER(SOURCE.CLIENT_ID),
+        TRY_TO_NUMBER(SOURCE.ACCOUNT_ID),
+        SOURCE.TYPE,
+        SOURCE._STG_FILE_NAME,
+        SOURCE._STG_FILE_LOAD_TS,
+        SOURCE._STG_FILE_MD5,
+        SOURCE._COPY_DATA_TS
+    );
+    
+
+    
